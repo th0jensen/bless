@@ -15,7 +15,7 @@ use std::{
 use anyhow::{Result, bail};
 
 // macOS /bin/sh is a launcher that execs the configured shell (usually bash).
-// Use a real shell executable so the parent path is stable, including when copied.
+// Use a real shell executable so the parent path is stable.
 #[cfg(target_os = "macos")]
 const TEST_SHELL: &str = "/bin/bash";
 #[cfg(target_os = "linux")]
@@ -159,18 +159,16 @@ impl Drop for CallerExecutable {
 fn accepts_a_parent_executable_without_a_recognized_shell_name() -> Result<()> {
     let path = fs::canonicalize(std::env::temp_dir())?
         .join(format!("bless-caller-{}", std::process::id()));
-    let mut file = File::options().write(true).create_new(true).open(&path)?;
     let caller = CallerExecutable(path);
-    io::copy(&mut File::open(TEST_SHELL)?, &mut file)?;
-    file.set_permissions(fs::metadata(TEST_SHELL)?.permissions())?;
-    drop(file);
-
-    // A copied Apple system executable may not run outside the system volume
-    // with its original signature, especially on Apple Silicon.
-    #[cfg(target_os = "macos")]
+    // Build a tiny shell-compatible caller rather than copying system binaries:
+    // macOS launchers replace their process image and signed copies may not run.
     assert!(
-        Command::new("/usr/bin/codesign")
-            .args(["--force", "--sign", "-"])
+        Command::new("cc")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/caller.c"
+            ))
+            .arg("-o")
             .arg(&caller.0)
             .status()?
             .success()
@@ -178,7 +176,6 @@ fn accepts_a_parent_executable_without_a_recognized_shell_name() -> Result<()> {
 
     let mut command = Command::new(&caller.0);
     command
-        .args(["-c", "\"$1\" \"$2\"; exit", "bless-test"])
         .arg(env!("CARGO_BIN_EXE_bless"))
         .arg("printf 'CALLER=<%s>\\n' \"$SHELL\"")
         .env("SHELL", "/not/a/shell");
