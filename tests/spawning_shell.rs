@@ -14,6 +14,13 @@ use std::{
 
 use anyhow::{Result, bail};
 
+// macOS /bin/sh is a launcher that execs the configured shell (usually bash).
+// Use a real shell executable so the parent path is stable.
+#[cfg(target_os = "macos")]
+const TEST_SHELL: &str = "/bin/bash";
+#[cfg(target_os = "linux")]
+const TEST_SHELL: &str = "/bin/sh";
+
 struct ShellChild(Child);
 
 impl Drop for ShellChild {
@@ -87,7 +94,7 @@ fn library_returns_reader_errors_before_opening_the_pager() {
 
 #[test]
 fn uses_the_spawning_shell_instead_of_a_stale_shell_variable() -> Result<()> {
-    let mut command = Command::new("/bin/sh");
+    let mut command = Command::new(TEST_SHELL);
     command
         // Keep the parent shell alive; a final exec would erase its identity.
         .args(["-c", "\"$1\" \"$2\"; exit", "bless-test"])
@@ -95,6 +102,9 @@ fn uses_the_spawning_shell_instead_of_a_stale_shell_variable() -> Result<()> {
         .arg("printf 'SPAWNING=<%s>\\n' \"$SHELL\"")
         .env("SHELL", "/not/a/shell");
     let output = run_in_pty(command, 0)?;
+    #[cfg(target_os = "macos")]
+    assert!(output.contains("SPAWNING=</bin/bash>"), "{output}");
+    #[cfg(target_os = "linux")]
     assert!(
         output.contains("SPAWNING=</bin/sh>") || output.contains("SPAWNING=</usr/bin/sh>"),
         "{output}"
@@ -147,16 +157,25 @@ impl Drop for CallerExecutable {
 
 #[test]
 fn accepts_a_parent_executable_without_a_recognized_shell_name() -> Result<()> {
-    let path = std::env::temp_dir().join(format!("bless-caller-{}", std::process::id()));
-    let mut file = File::options().write(true).create_new(true).open(&path)?;
+    let path = fs::canonicalize(std::env::temp_dir())?
+        .join(format!("bless-caller-{}", std::process::id()));
     let caller = CallerExecutable(path);
-    io::copy(&mut File::open("/bin/sh")?, &mut file)?;
-    file.set_permissions(fs::metadata("/bin/sh")?.permissions())?;
-    drop(file);
+    // Build a tiny shell-compatible caller rather than copying system binaries:
+    // macOS launchers replace their process image and signed copies may not run.
+    assert!(
+        Command::new("cc")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/caller.c"
+            ))
+            .arg("-o")
+            .arg(&caller.0)
+            .status()?
+            .success()
+    );
 
     let mut command = Command::new(&caller.0);
     command
-        .args(["-c", "\"$1\" \"$2\"; exit", "bless-test"])
         .arg(env!("CARGO_BIN_EXE_bless"))
         .arg("printf 'CALLER=<%s>\\n' \"$SHELL\"")
         .env("SHELL", "/not/a/shell");
@@ -171,7 +190,8 @@ fn accepts_a_parent_executable_without_a_recognized_shell_name() -> Result<()> {
 fn run_in_pty(mut command: Command, expected_code: i32) -> Result<String> {
     let (mut master_fd, mut slave_fd) = (-1, -1);
     let mut size = libc::winsize {
-        ws_col: 80,
+        // Leave room for a full canonical macOS temporary path in the output.
+        ws_col: 160,
         ws_row: 8,
         ws_xpixel: 0,
         ws_ypixel: 0,

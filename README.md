@@ -15,6 +15,16 @@
 - automatic VT decoding, including cursor movement, erasure, character sets, SGR styling, and OSC palette changes; no raw/color flags
 - renders resolved terminal cells, not arbitrary source terminal commands; no synthetic syntax highlighting
 
+## Prebuilt binaries
+
+Download a [release](https://github.com/th0jensen/bless/releases) for your platform (example: Apple Silicon):
+
+```sh
+curl -fsSL https://github.com/th0jensen/bless/releases/latest/download/bless-aarch64-apple-darwin.tar.gz | tar -xz
+```
+
+Targets: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, and `aarch64-unknown-linux-gnu` (Linux uses glibc 2.35 or newer). Archives contain `bless`, the `bls` shorthand, LICENSE and `bls.1`; use `SHA256SUMS` to verify downloads. No Rust, Zig or separate libghostty-vt is needed.
+
 ## Build
 
 Requires Rust 1.96+ and [Zig](https://ziglang.org) 0.17.1. Ghostty tip rejects Zig 0.17.0. The Rust bindings are pinned to upstream tip `483ea3d5247b214060da58ef6037a95f30ae89fb`, paired with Ghostty tip `5ebe501a63425b13d9952e8c54682c046386e5af` (VT 1.0.2 headers). These are fixed snapshots of both tips, not moving branches. `libghostty-vt` is built from source and statically linked: `.cargo/config.toml` temporarily overrides the bindings' own Ghostty `vt-1.0.1` pin (`108cacb17ed8990840cd14abfce43d8ed8503ca1`) with the tested `vendor/ghostty` checkout until upstream catches up. Kitty graphics are disabled; this pager renders text cells.
